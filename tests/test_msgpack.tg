@@ -1,0 +1,178 @@
+﻿# Known-answer tests for tigr-msgpack. Run from the repository root:
+#   daomai run --path . --path ../tigr-binformat tests/test_msgpack.tg
+import sys
+import tigr_msgpack as mp
+import tigr_binformat as bf
+
+
+class T:
+    passed: int
+    failed: int
+
+    def __init__(self) -> None:
+        self.passed = 0
+        self.failed = 0
+
+    def check(self, name: str, cond: bool) -> None:
+        if cond:
+            self.passed += 1
+        else:
+            self.failed += 1
+            print("FAIL " + name)
+
+    def eq_str(self, name: str, got: str, want: str) -> None:
+        if got == want:
+            self.passed += 1
+        else:
+            self.failed += 1
+            print("FAIL " + name + " got=" + got + " want=" + want)
+
+    def eq_int(self, name: str, got: int, want: int) -> None:
+        if got == want:
+            self.passed += 1
+        else:
+            self.failed += 1
+            print("FAIL " + name + " got=" + str(got) + " want=" + str(want))
+
+
+t: T = T()
+
+
+def enc_hex(v: bf.Value) -> str:
+    r: mp.MpEncoded = mp.mp_encode(v)
+    if r.err != 0:
+        return "ERR" + str(r.err)
+    return bf.bytes_to_hex(r.data)
+
+
+def dec_text(h: str) -> str:
+    r: mp.MpDecoded = mp.mp_decode(bf.hex_to_bytes(h))
+    if r.err != 0:
+        return "ERR" + str(r.err)
+    return bf.value_to_text(r.value)
+
+
+def deep_arrays(n: int) -> list[int]:
+    out: list[int] = []
+    i: int = 0
+    while i < n:
+        out.append(145)
+        i += 1
+    out.append(192)
+    return out
+
+
+# --- encoding picks the shortest form (msgpack spec, rmp and Go msgpack agree) -----------------
+t.eq_str("nil", enc_hex(bf.v_nil()), "c0")
+t.eq_str("false", enc_hex(bf.v_bool(False)), "c2")
+t.eq_str("true", enc_hex(bf.v_bool(True)), "c3")
+t.eq_str("0", enc_hex(bf.v_int(0)), "00")
+t.eq_str("127", enc_hex(bf.v_int(127)), "7f")
+t.eq_str("128", enc_hex(bf.v_int(128)), "cc80")
+t.eq_str("255", enc_hex(bf.v_int(255)), "ccff")
+t.eq_str("256", enc_hex(bf.v_int(256)), "cd0100")
+t.eq_str("65535", enc_hex(bf.v_int(65535)), "cdffff")
+t.eq_str("65536", enc_hex(bf.v_int(65536)), "ce00010000")
+t.eq_str("2^32-1", enc_hex(bf.v_int(4294967295)), "ceffffffff")
+t.eq_str("2^32", enc_hex(bf.v_int(4294967296)), "cf0000000100000000")
+t.eq_str("i64 max", enc_hex(bf.v_int(9223372036854775807)), "cf7fffffffffffffff")
+t.eq_str("2^64-1", enc_hex(bf.v_uint(-1)), "cfffffffffffffffff")
+t.eq_str("-1", enc_hex(bf.v_int(-1)), "ff")
+t.eq_str("-32", enc_hex(bf.v_int(-32)), "e0")
+t.eq_str("-33", enc_hex(bf.v_int(-33)), "d0df")
+t.eq_str("-128", enc_hex(bf.v_int(-128)), "d080")
+t.eq_str("-129", enc_hex(bf.v_int(-129)), "d1ff7f")
+t.eq_str("-32768", enc_hex(bf.v_int(-32768)), "d18000")
+t.eq_str("-32769", enc_hex(bf.v_int(-32769)), "d2ffff7fff")
+t.eq_str("-2^31", enc_hex(bf.v_int(-2147483648)), "d280000000")
+t.eq_str("-2^31-1", enc_hex(bf.v_int(-2147483649)), "d3ffffffff7fffffff")
+t.eq_str("i64 min", enc_hex(bf.v_int(-9223372036854775807 - 1)), "d38000000000000000")
+t.eq_str("f64 1.5", enc_hex(bf.v_f64_bits(4609434218613702656)), "cb3ff8000000000000")
+t.eq_str("f32 1.5", enc_hex(bf.v_f32_bits(1069547520)), "ca3fc00000")
+t.eq_str("f64 NaN keeps bits", enc_hex(bf.v_f64_bits(9221120237041090561)), "cb7ff8000000000001")
+t.eq_str("fixstr", enc_hex(bf.v_str("abc")), "a3616263")
+t.eq_str("empty str", enc_hex(bf.v_str("")), "a0")
+t.eq_str("str with NUL", enc_hex(bf.v_str("a" + chr(0))), "a2" + "6100")
+t.eq_str("str 31", enc_hex(bf.v_str("x" * 31))[0:2], "bf")
+t.eq_str("str 32 uses str8", enc_hex(bf.v_str("x" * 32))[0:4], "d920")
+t.eq_str("str 256 uses str16", enc_hex(bf.v_str("x" * 256))[0:6], "da0100")
+t.eq_str("str 65536 uses str32", enc_hex(bf.v_str("x" * 65536))[0:10], "db00010000")
+t.eq_str("bin 0", enc_hex(bf.v_bytes([])), "c400")
+t.eq_str("bin 3", enc_hex(bf.v_bytes([1, 2, 3])), "c403010203")
+t.eq_str("ext 1", enc_hex(bf.v_ext(5, [9])), "d40509")
+t.eq_str("ext 3 uses ext8", enc_hex(bf.v_ext(5, [1, 2, 3])), "c70305010203")
+t.eq_str("ext 16", enc_hex(bf.v_ext(-128, [0] * 16))[0:6], "d88000")
+t.eq_str("ext 0", enc_hex(bf.v_ext(7, [])), "c70007")
+t.eq_str("fixarray", enc_hex(bf.value_from_text("A3 i1 i2 i3").value), "93010203")
+t.eq_str("array16", enc_hex(bf.value_from_text("A16 " + " ".join(["N"] * 16)).value)[0:8], "dc0010c0")
+t.eq_str("fixmap", enc_hex(bf.value_from_text("M1 s61 i1").value), "81a16101")
+t.eq_str("spec example", enc_hex(bf.value_from_text("M2 s636f6d70616374 T s736368656d61 i0").value), "82a7636f6d70616374c3a6736368656d6100")
+t.eq_str("CBOR tag has no form", enc_hex(bf.v_tag(1, bf.v_nil())), "ERR7")
+t.eq_str("simple has no form", enc_hex(bf.v_simple(16)), "ERR7")
+t.eq_str("below i64 min has no form", enc_hex(bf.v_negbig(-1)), "ERR8")
+t.eq_str("ext type range", enc_hex(bf.v_ext(200, [])), "ERR8")
+
+# --- timestamps (spec section "Timestamp extension type") ------------------------------------
+t.eq_str("timestamp32", enc_hex(mp.mp_timestamp(1, 0)), "d6ff00000001")
+t.eq_str("timestamp64", enc_hex(mp.mp_timestamp(1, 500)), "d7ff000007d000000001")
+t.eq_str("timestamp64 nsec", enc_hex(mp.mp_timestamp(4294967296, 0)), "d7ff0000000100000000")
+t.eq_str("timestamp96", enc_hex(mp.mp_timestamp(-1, 999999999)), "c70cff3b9ac9ffffffffffffffffff")
+ts: mp.MpTimestamp = mp.mp_timestamp_parse(mp.mp_decode(bf.hex_to_bytes("d7ff000007d000000001")).value)
+t.check("timestamp parse 64", ts.ok and ts.seconds == 1 and ts.nanoseconds == 500)
+ts2: mp.MpTimestamp = mp.mp_timestamp_parse(mp.mp_decode(bf.hex_to_bytes("c70cff3b9ac9ffffffffffffffffff")).value)
+t.check("timestamp parse 96", ts2.ok and ts2.seconds == -1 and ts2.nanoseconds == 999999999)
+t.check("timestamp bad nsec", not mp.mp_timestamp_parse(mp.mp_decode(bf.hex_to_bytes("c70cffffffffffffffffffffffffff")).value).ok)
+t.check("timestamp wrong type", not mp.mp_timestamp_parse(bf.v_ext(5, [0, 0, 0, 0])).ok)
+
+# --- decoding -------------------------------------------------------------------------------
+t.eq_str("decode spec example", dec_text("82a7636f6d70616374c3a6736368656d6100"), "M2 s636f6d70616374 T s736368656d61 i0")
+t.eq_str("decode uint64", dec_text("cfffffffffffffffff"), "u18446744073709551615")
+t.eq_str("decode small as int", dec_text("cf0000000000000005"), "i5")
+t.eq_str("decode int64 min", dec_text("d38000000000000000"), "i-9223372036854775808")
+t.eq_str("decode non-shortest accepted", dec_text("cd0001"), "i1")
+t.eq_str("decode f32 keeps width", dec_text("ca3fc00000"), "f3fc00000")
+t.eq_str("decode ext", dec_text("d4ff01"), "E-1:01")
+t.eq_str("decode bin", dec_text("c403000102"), "b000102")
+t.eq_str("decode nested", dec_text("9192a161c0"), "A1 A2 s61 N")
+
+# --- errors ------------------------------------------------------------------------------------
+t.eq_str("empty input", dec_text(""), "ERR1")
+t.eq_str("truncated uint16", dec_text("cd01"), "ERR1")
+t.eq_str("truncated str", dec_text("a3ab"), "ERR1")
+t.eq_str("reserved 0xc1", dec_text("c1"), "ERR2")
+t.eq_str("trailing byte", dec_text("c000"), "ERR6")
+t.eq_str("array32 huge count", dec_text("dd00ffffff"), "ERR5")
+t.eq_str("map32 huge count", dec_text("df00ffffff"), "ERR5")
+t.eq_str("str32 huge length", dec_text("dbffffffff"), "ERR1")
+t.eq_str("bin32 huge length", dec_text("c6ffffffff00"), "ERR1")
+t.eq_str("ext32 huge length", dec_text("c9ffffffff01"), "ERR1")
+t.eq_str("truncated array element", dec_text("9201"), "ERR5")
+t.eq_str("invalid UTF-8 rejected by default", dec_text("a1ff"), "ERR4")
+t.check("invalid UTF-8 allowed on request", mp.mp_decode(bf.hex_to_bytes("a1ff"), 128, 16777216, 268435456, False).err == 0)
+t.check("invalid UTF-8 value is flagged", not bf.text_is_valid(mp.mp_decode(bf.hex_to_bytes("a1ff"), 128, 16777216, 268435456, False).value))
+t.eq_int("depth 128 accepted", mp.mp_decode(deep_arrays(128)).err, 0)
+t.eq_int("depth 129 rejected", mp.mp_decode(deep_arrays(129)).err, mp.ERR_DEPTH)
+t.eq_int("depth configurable", mp.mp_decode(deep_arrays(129), 200).err, 0)
+t.eq_int("input over max_bytes", mp.mp_decode(bf.hex_to_bytes("c0c0"), 128, 100, 1).err, mp.ERR_LIMIT)
+t.eq_int("max_items", mp.mp_decode(bf.hex_to_bytes("93010203"), 128, 2).err, mp.ERR_LIMIT)
+p: mp.MpDecoded = mp.mp_decode_prefix(bf.hex_to_bytes("01c0ff"), 1)
+t.check("prefix decode", p.err == 0 and p.consumed == 1 and bf.value_to_text(p.value) == "N")
+deep: bf.Value = bf.v_nil()
+i: int = 0
+while i < 130:
+    holder: bf.Value = bf.v_array()
+    bf.array_push(holder, deep)
+    deep = holder
+    i += 1
+t.eq_int("encode depth limit", mp.mp_encode(deep).err, mp.ERR_DEPTH)
+t.eq_int("encode depth configurable", mp.mp_encode(deep, 200).err, 0)
+
+# --- round trip of every value kind ------------------------------------------------------------
+rt: bf.ValueResult = bf.value_from_text("M2 s61 A9 i-1 u18446744073709551615 d7ff8000000000001 f3fc00000 b0001 E5:0a0b i300 N s i-9223372036854775808 T")
+t.check("notation parsed", rt.ok)
+re: mp.MpDecoded = mp.mp_decode(mp.mp_encode(rt.value).data)
+t.check("round trip", re.err == 0 and bf.value_eq(rt.value, re.value))
+
+print("tigr-msgpack: passed=" + str(t.passed) + " failed=" + str(t.failed))
+if t.failed != 0:
+    sys.exit(1)

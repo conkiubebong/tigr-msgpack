@@ -1,0 +1,8 @@
+[package]
+name = "diff_rs"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+rmpv = "1"
+rmp = "0.8"

@@ -1,0 +1,436 @@
+﻿# Differential test generator for tigr-msgpack.
+#
+#   daomai run --path <tigr-msgpack> --path <tigr-binformat> gen.tg <workdir>
+#
+# Writes <workdir>/cases.txt   NOTATION <TAB> MP_HEX <TAB> FLAGS   (FLAGS: "-" or "dupkeys")
+#        <workdir>/edge.txt    one hex input per line (decode accept/reject decisions)
+#        <workdir>/edge_utf8.txt  inputs whose str payload is not UTF-8
+# Everything is derived from a fixed seed, so the files are reproducible.
+
+import fs
+import sys
+import tigr_binformat as bf
+import tigr_msgpack as mp
+from tigr_binformat import Value
+
+I64_MIN: int = -9223372036854775807 - 1
+
+
+class Rng:
+    s: int
+
+    def __init__(self, seed: int) -> None:
+        self.s = seed
+
+    def next(self) -> int:
+        x: int = self.s
+        x = x ^ bf.shr64_logical(x, 12)
+        x = x ^ bf.shl64(x, 25)
+        x = x ^ bf.shr64_logical(x, 27)
+        self.s = x
+        return bf.wrap_mul64(x, 2685821657736338717)
+
+    def below(self, n: int) -> int:
+        return bf.shr64_logical(self.next(), 11) % n
+
+    def bits(self) -> int:
+        return self.next()
+
+
+def int_edges() -> list[int]:
+    out: list[int] = [0, 1, 2, 31, 32, 126, 127, 128, 129, 254, 255, 256, 257, 65534, 65535, 65536, 65537]
+    out.extend([4294967294, 4294967295, 4294967296, 4294967297, 9223372036854775806, 9223372036854775807])
+    out.extend([-1, -2, -31, -32, -33, -34, -127, -128, -129, -130, -255, -256, -32767, -32768, -32769])
+    out.extend([-65536, -2147483647, -2147483648, -2147483649, -4294967296, -4294967297])
+    out.extend([I64_MIN + 1, I64_MIN])
+    return out
+
+
+def f64_edges() -> list[int]:
+    out: list[int] = [0, I64_MIN, 4609434218613702656, 4674736138332667904, 1, 4503599627370495, 4503599627370496]
+    out.extend([9218868437227405312, -4503599627370496, 9221120237041090560, 9221120237041090561])
+    out.extend([9218868437227405313, -2251799813685248, 4707463552980934944, 4607182418800017408])
+    out.extend([-4616189618054758400, 9214364837600034815, 0 - 4616189618054758400])
+    return out
+
+
+def f32_edges() -> list[int]:
+    return [0, 2147483648, 1069547520, 2139095040, 4286578688, 2143289344, 2143289345, 2139095041, 1, 2139095039, 8388608, 1065353216, 1203982336]
+
+
+def rand_text(r: Rng, n: int) -> list[int]:
+    """UTF-8 bytes of about n bytes: mixed ASCII and multibyte code points (never split)."""
+    out: list[int] = []
+    while len(out) < n:
+        k: int = r.below(10)
+        cp: int = 97 + r.below(26)
+        if k == 6:
+            cp = 128 + r.below(1920)
+        elif k == 7:
+            cp = 2048 + r.below(53247)
+        elif k == 8:
+            cp = 57344 + r.below(8190)
+        elif k == 9:
+            cp = 65536 + r.below(1048576)
+        one: list[int] = bf.utf8_encode(chr(cp))
+        if len(out) + len(one) > n and n - len(out) >= 1:
+            out.append(97 + r.below(26))
+        elif len(out) + len(one) <= n:
+            out.extend(one)
+        else:
+            break
+    return out
+
+
+def rand_bytes(r: Rng, n: int) -> list[int]:
+    out: list[int] = []
+    i: int = 0
+    while i < n:
+        out.append(r.below(256))
+        i += 1
+    return out
+
+
+def fill(n: int, b: int) -> list[int]:
+    out: list[int] = []
+    i: int = 0
+    while i < n:
+        out.append(b)
+        i += 1
+    return out
+
+
+def rand_leaf(r: Rng) -> Value:
+    k: int = r.below(14)
+    if k == 0:
+        return bf.v_nil()
+    if k == 1:
+        return bf.v_bool(r.below(2) == 1)
+    if k == 2 or k == 3:
+        e: list[int] = int_edges()
+        return bf.v_int(e[r.below(len(e))])
+    if k == 4:
+        shift: int = r.below(64)
+        n: int = bf.shr64_logical(r.bits(), shift)
+        if r.below(2) == 1:
+            n = bf.wrap_sub64(0, n)
+        return bf.v_int(n)
+    if k == 5:
+        return bf.v_uint(r.bits() | I64_MIN)
+    if k == 6:
+        f: list[int] = f64_edges()
+        return bf.v_f64_bits(f[r.below(len(f))])
+    if k == 7:
+        g: list[int] = f32_edges()
+        return bf.v_f32_bits(g[r.below(len(g))])
+    if k == 8:
+        return bf.v_f64_bits(r.bits())
+    if k == 9:
+        return bf.v_f32_bits(bf.shr64_logical(r.bits(), 32))
+    if k == 10 or k == 11:
+        return bf.v_str_bytes(rand_text(r, r.below(40)))
+    if k == 12:
+        return bf.v_bytes(rand_bytes(r, r.below(40)))
+    ty: int = r.below(256) - 128
+    return bf.v_ext(ty, rand_bytes(r, r.below(20)))
+
+
+def rand_tree(r: Rng, depth: int) -> Value:
+    k: int = r.below(10)
+    if depth >= 4 or k < 5:
+        return rand_leaf(r)
+    n: int = r.below(7)
+    if k < 8:
+        arr: Value = bf.v_array()
+        i: int = 0
+        while i < n:
+            bf.array_push(arr, rand_tree(r, depth + 1))
+            i += 1
+        return arr
+    m: Value = bf.v_map()
+    j: int = 0
+    while j < n:
+        key: Value = rand_leaf(r)
+        if r.below(3) == 0:
+            key = bf.v_str_bytes(rand_text(r, 1 + r.below(6)))
+        bf.map_put(m, key, rand_tree(r, depth + 1))
+        j += 1
+    return m
+
+
+def emit(lines: list[str], samples: list[list[int]], v: Value, flag: str) -> None:
+    enc: mp.MpEncoded = mp.mp_encode(v)
+    hx: str = "-"
+    if enc.err == 0:
+        hx = bf.bytes_to_hex(enc.data)
+        samples.append(enc.data)
+    lines.append(bf.value_to_text(v) + "\t" + hx + "\t" + flag)
+
+
+def main() -> int:
+    wd: str = sys.argv[1]
+    r: Rng = Rng(88172645463325252)
+    lines: list[str] = []
+    samples: list[list[int]] = []
+
+    # integers (as K_INT/K_UINT), alone and as the only element of an array
+    ints: list[int] = int_edges()
+    i: int = 0
+    while i < len(ints):
+        emit(lines, samples, bf.v_int(ints[i]), "-")
+        i += 1
+    emit(lines, samples, bf.v_uint(I64_MIN), "-")
+    emit(lines, samples, bf.v_uint(I64_MIN + 1), "-")
+    emit(lines, samples, bf.v_uint(-2), "-")
+    emit(lines, samples, bf.v_uint(-1), "-")
+    # floats: both widths
+    fs64: list[int] = f64_edges()
+    i = 0
+    while i < len(fs64):
+        emit(lines, samples, bf.v_f64_bits(fs64[i]), "-")
+        i += 1
+    fs32: list[int] = f32_edges()
+    i = 0
+    while i < len(fs32):
+        emit(lines, samples, bf.v_f32_bits(fs32[i]), "-")
+        i += 1
+    # nil / bool / empty containers
+    emit(lines, samples, bf.v_nil(), "-")
+    emit(lines, samples, bf.v_bool(True), "-")
+    emit(lines, samples, bf.v_bool(False), "-")
+    emit(lines, samples, bf.v_array(), "-")
+    emit(lines, samples, bf.v_map(), "-")
+    emit(lines, samples, bf.v_str(""), "-")
+    emit(lines, samples, bf.v_bytes([]), "-")
+
+    # string / bin lengths at every header boundary
+    lens: list[int] = [0, 1, 2, 15, 16, 17, 30, 31, 32, 33, 254, 255, 256, 257, 1000, 65534]
+    i = 0
+    while i < len(lens):
+        emit(lines, samples, bf.v_str_bytes(rand_text(r, lens[i])), "-")
+        emit(lines, samples, bf.v_bytes(rand_bytes(r, lens[i])), "-")
+        i += 1
+    emit(lines, samples, bf.v_str_bytes(fill(65535, 120)), "-")
+    emit(lines, samples, bf.v_str_bytes(fill(65536, 121)), "-")
+    emit(lines, samples, bf.v_bytes(fill(65535, 7)), "-")
+    emit(lines, samples, bf.v_bytes(fill(65536, 8)), "-")
+    emit(lines, samples, bf.v_bytes(fill(65537, 9)), "-")
+    # strings with NUL and multibyte text
+    emit(lines, samples, bf.v_str_bytes([97, 0, 98, 0]), "-")
+    emit(lines, samples, bf.v_str_bytes([0]), "-")
+    emit(lines, samples, bf.v_str("hÃ©llo wÃ¶rld"), "-")
+    emit(lines, samples, bf.v_str_bytes([240, 159, 152, 128, 226, 130, 172, 194, 169]), "-")
+    emit(lines, samples, bf.v_str_bytes([244, 143, 191, 191, 239, 191, 189, 237, 159, 191, 238, 128, 128]), "-")
+
+    # arrays and maps at every header boundary
+    alens: list[int] = [1, 2, 15, 16, 17, 100, 1000]
+    i = 0
+    while i < len(alens):
+        a: Value = bf.v_array()
+        m: Value = bf.v_map()
+        k: int = 0
+        while k < alens[i]:
+            bf.array_push(a, bf.v_int(k))
+            bf.map_put(m, bf.v_int(k), bf.v_bool(k % 2 == 0))
+            k += 1
+        emit(lines, samples, a, "-")
+        emit(lines, samples, m, "-")
+        i += 1
+    big_a: Value = bf.v_array()
+    big_m: Value = bf.v_map()
+    q: int = 0
+    while q < 65536:
+        if q < 65535:
+            bf.array_push(big_a, bf.v_nil())
+            bf.map_put(big_m, bf.v_nil(), bf.v_nil())
+        q += 1
+    emit(lines, samples, big_a, "-")
+    emit(lines, samples, big_m, "-")
+    big_a.items.append(bf.v_nil())
+    big_m.keys.append(bf.v_nil())
+    big_m.items.append(bf.v_nil())
+    emit(lines, samples, big_a, "-")
+    emit(lines, samples, big_m, "-")
+
+    # ext values: every length 0..20, boundaries, the standard types
+    types: list[int] = [-128, -1, 0, 127]
+    n: int = 0
+    while n <= 20:
+        emit(lines, samples, bf.v_ext(types[n % 4], rand_bytes(r, n)), "-")
+        n += 1
+    elens: list[int] = [32, 254, 255, 256, 257, 65535, 65536]
+    i = 0
+    while i < len(elens):
+        emit(lines, samples, bf.v_ext(types[i % 4], fill(elens[i], 65 + i)), "-")
+        i += 1
+    # timestamps (ext -1): the three standard layouts and values on each boundary
+    secs: list[int] = [0, 1, 1700000000, 4294967295, 4294967296, 17179869183, 17179869184, -1, -62135596800, 9223372036854775807]
+    nsecs: list[int] = [0, 1, 500, 999999999]
+    i = 0
+    while i < len(secs):
+        j: int = 0
+        while j < len(nsecs):
+            emit(lines, samples, mp.mp_timestamp(secs[i], nsecs[j]), "-")
+            j += 1
+        i += 1
+
+    # maps with non-string keys, and repeated keys (the libraries keep order and repeats)
+    nk: Value = bf.v_map()
+    bf.map_put(nk, bf.v_int(1), bf.v_str("one"))
+    bf.map_put(nk, bf.v_nil(), bf.v_int(0))
+    bf.map_put(nk, bf.v_bool(True), bf.v_bool(False))
+    bf.map_put(nk, bf.v_f64_bits(4609434218613702656), bf.v_bytes([1]))
+    bf.map_put(nk, bf.v_bytes([2, 3]), bf.v_array())
+    ka: Value = bf.v_array()
+    bf.array_push(ka, bf.v_int(1))
+    bf.map_put(nk, ka, bf.v_map())
+    emit(lines, samples, nk, "-")
+    dup: Value = bf.v_map()
+    bf.map_put(dup, bf.v_str("k"), bf.v_int(1))
+    bf.map_put(dup, bf.v_str("k"), bf.v_int(2))
+    bf.map_put(dup, bf.v_str("k"), bf.v_nil())
+    emit(lines, samples, dup, "dupkeys")
+
+    # nested depth 1..40 and 100
+    dl: list[int] = []
+    x: int = 1
+    while x <= 40:
+        dl.append(x)
+        x += 1
+    dl.append(100)
+    di: int = 0
+    while di < len(dl):
+        d: int = dl[di]
+        cur: Value = bf.v_int(d)
+        t: int = 0
+        while t < d:
+            w: Value = bf.v_array()
+            if t % 2 == 1:
+                w = bf.v_map()
+                bf.map_put(w, bf.v_str("k"), cur)
+            else:
+                bf.array_push(w, cur)
+            cur = w
+            t += 1
+        emit(lines, samples, cur, "-")
+        di += 1
+    # random trees
+    t2: int = 0
+    while t2 < 3700:
+        emit(lines, samples, rand_tree(r, 0), "-")
+        t2 += 1
+    fs.write_text(wd + "/cases.txt", "\n".join(lines) + "\n")
+    print("cases:", len(lines))
+
+    # ------------------------------------------------------------ edge.txt
+    edge: list[str] = []
+    edge.append("")
+    # valid encodings
+    c: int = 0
+    while c < len(samples) and c < 600:
+        if len(samples[c]) <= 4096:
+            edge.append(bf.bytes_to_hex(samples[c]))
+        c += 1
+    # truncation at every offset (all offsets up to 16 bytes, else 16 random offsets)
+    c = 0
+    made: int = 0
+    while made < 250 and c < len(samples):
+        s: list[int] = samples[(c * 7) % len(samples)]
+        c += 1
+        if len(s) > 1000 or len(s) < 2:
+            continue
+        made += 1
+        if len(s) <= 16:
+            cut: int = 1
+            while cut < len(s):
+                edge.append(bf.bytes_to_hex(s[:cut]))
+                cut += 1
+        else:
+            u: int = 0
+            while u < 16:
+                edge.append(bf.bytes_to_hex(s[:1 + r.below(len(s) - 1)]))
+                u += 1
+    # random byte flips of valid inputs
+    c = 0
+    while c < 1500:
+        s2: list[int] = samples[r.below(len(samples))]
+        if len(s2) <= 300:
+            pos: int = r.below(len(s2))
+            mutated: list[int] = s2[:]
+            mutated[pos] = r.below(256)
+            edge.append(bf.bytes_to_hex(mutated))
+            c += 1
+        else:
+            c += 1
+    # every type byte followed by zero padding of several lengths
+    b: int = 0
+    while b < 256:
+        pads: list[int] = [0, 1, 2, 3, 5, 9, 17]
+        p: int = 0
+        while p < len(pads):
+            row: list[int] = [b]
+            row.extend(fill(pads[p], 0))
+            edge.append(bf.bytes_to_hex(row))
+            p += 1
+        row2: list[int] = [b, 1, 97, 98, 99, 100, 101, 102, 103, 104, 105]
+        edge.append(bf.bytes_to_hex(row2))
+        b += 1
+    # huge declared counts / lengths with few bytes behind them
+    heads: list[str] = ["dd", "df", "db", "c6", "c9", "dc", "de", "da", "c5", "c8", "d9", "c4", "c7"]
+    sizes: list[str] = ["ffffffff", "80000000", "00010000", "0000ffff", "ffff", "0100", "ff", "10"]
+    i = 0
+    while i < len(heads):
+        j2: int = 0
+        while j2 < len(sizes):
+            tailn: list[str] = ["", "01", "010203", "c0c0"]
+            k2: int = 0
+            while k2 < len(tailn):
+                edge.append(heads[i] + sizes[j2] + tailn[k2])
+                edge.append(heads[i] + sizes[j2] + "ff" + tailn[k2])
+                k2 += 1
+            j2 += 1
+        i += 1
+    # trailing bytes after a valid value
+    c = 0
+    while c < 60:
+        s3: list[int] = samples[r.below(len(samples))]
+        if len(s3) <= 300:
+            edge.append(bf.bytes_to_hex(s3) + "00")
+            edge.append(bf.bytes_to_hex(s3) + "c0c0")
+            edge.append(bf.bytes_to_hex(s3) + "c1")
+        c += 1
+    # nesting at depth 20 and 100 (arrays, maps), complete and cut short
+    depths: list[int] = [1, 5, 20, 100]
+    i = 0
+    while i < len(depths):
+        arr_open: list[int] = fill(depths[i], 145)
+        full: list[int] = arr_open[:]
+        full.append(192)
+        edge.append(bf.bytes_to_hex(full))
+        edge.append(bf.bytes_to_hex(arr_open))
+        mp_open: list[int] = []
+        e: int = 0
+        while e < depths[i]:
+            mp_open.extend([129, 161, 107])
+            e += 1
+        mfull: list[int] = mp_open[:]
+        mfull.append(192)
+        edge.append(bf.bytes_to_hex(mfull))
+        edge.append(bf.bytes_to_hex(mp_open))
+        i += 1
+    fs.write_text(wd + "/edge.txt", "\n".join(edge) + "\n")
+    print("edge:", len(edge))
+
+    # --------------------------------------------------------- edge_utf8.txt
+    bad: list[str] = [
+        "a1ff", "a2fffe", "a2c0af", "a3e08080", "a3eda080", "a4f4908080", "a4f0808080", "a1c3", "a2c328",
+        "a3e28228", "a2e282", "a4f09f9828", "a1bf", "a180", "a3c0ffee", "a2c1bf", "a4f8888080", "a3eda0bd",
+        "d902c328", "d903e282ff", "d902ffff", "da0002c328", "db00000002fffe",
+        "91a1ff", "81a1ff01", "8101a1ff", "92a161a1ff", "91d901ff", "a5616263ff64", "a4e282acff",
+    ]
+    fs.write_text(wd + "/edge_utf8.txt", "\n".join(bad) + "\n")
+    print("edge_utf8:", len(bad))
+    return 0
+
+
+sys.exit(main())

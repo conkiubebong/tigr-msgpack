@@ -1,0 +1,543 @@
+﻿"""MessagePack encoder and decoder over byte lists.
+
+Format: https://github.com/msgpack/msgpack/blob/master/spec.md. Encoding always picks the
+shortest representation (as `rmp` and Go `msgpack` do): positive fixint, uint8/16/32/64,
+negative fixint, int8/16/32/64; fixstr/str8/16/32; bin8/16/32; fixarray/array16/32;
+fixmap/map16/32; fixext 1/2/4/8/16 or ext8/16/32. A `K_F32` value stays a float32 (0xca) and a
+`K_F64` value a float64 (0xcb). The reserved byte 0xc1 is rejected.
+
+Decoding is bounded: nesting depth, the number of elements, and every declared length is checked
+against the bytes that remain before anything is allocated, so a 5-byte message cannot ask for a
+four-billion-element array. Errors are codes, never exceptions.
+"""
+
+from tigr_binformat import Value, K_NIL, K_BOOL, K_INT, K_UINT, K_F32, K_F64, K_STR, K_BYTES, K_ARRAY, K_MAP, K_EXT, K_TAG, K_SIMPLE, K_NEGBIG
+from tigr_binformat import v_array, v_map, v_nil, v_bool, v_int, v_uint, v_f64_bits, v_f32_bits, v_str_bytes, v_bytes, v_ext
+from tigr_binformat import put_u16_be, put_u32_be, put_u64_be, get_u16_be, get_u32_be, get_u64_be
+from tigr_binformat import get_i16_be, get_i32_be, utf8_valid, shl64
+
+ERR_OK: int = 0
+ERR_TRUNCATED: int = 1
+ERR_RESERVED: int = 2
+ERR_DEPTH: int = 3
+ERR_UTF8: int = 4
+ERR_LIMIT: int = 5
+ERR_TRAILING: int = 6
+ERR_UNSUPPORTED: int = 7
+ERR_RANGE: int = 8
+ERR_TIMESTAMP: int = 9
+
+DEFAULT_MAX_DEPTH: int = 128
+DEFAULT_MAX_BYTES: int = 268435456
+DEFAULT_MAX_ITEMS: int = 16777216
+
+
+def error_name(code: int) -> str:
+    """A short name for an `ERR_*` code."""
+    if code == ERR_OK:
+        return "ok"
+    if code == ERR_TRUNCATED:
+        return "truncated input"
+    if code == ERR_RESERVED:
+        return "reserved type byte 0xc1"
+    if code == ERR_DEPTH:
+        return "nesting too deep"
+    if code == ERR_UTF8:
+        return "invalid UTF-8 in str"
+    if code == ERR_LIMIT:
+        return "length or count limit exceeded"
+    if code == ERR_TRAILING:
+        return "bytes after the value"
+    if code == ERR_UNSUPPORTED:
+        return "value kind has no MessagePack form"
+    if code == ERR_RANGE:
+        return "integer outside MessagePack range"
+    if code == ERR_TIMESTAMP:
+        return "malformed timestamp extension"
+    return "unknown error"
+
+
+# ------------------------------------------------------------------ encode --
+
+
+def _put_int(out: list[int], n: int) -> None:
+    if n >= 0:
+        if n < 128:
+            out.append(n)
+        elif n < 256:
+            out.append(204)
+            out.append(n)
+        elif n < 65536:
+            out.append(205)
+            put_u16_be(out, n)
+        elif n < 4294967296:
+            out.append(206)
+            put_u32_be(out, n)
+        else:
+            out.append(207)
+            put_u64_be(out, n)
+    else:
+        if n >= -32:
+            out.append(n & 255)
+        elif n >= -128:
+            out.append(208)
+            out.append(n & 255)
+        elif n >= -32768:
+            out.append(209)
+            put_u16_be(out, n & 65535)
+        elif n >= -2147483648:
+            out.append(210)
+            put_u32_be(out, n & 4294967295)
+        else:
+            out.append(211)
+            put_u64_be(out, n)
+
+
+def _put_len(out: list[int], n: int, fix_base: int, fix_max: int, c8: int, c16: int, c32: int) -> None:
+    """Length header: fixed form when `fix_max` > 0 and n <= fix_max, else the 8/16/32-bit form."""
+    if fix_max > 0 and n <= fix_max:
+        out.append(fix_base | n)
+    elif c8 >= 0 and n < 256:
+        out.append(c8)
+        out.append(n)
+    elif n < 65536:
+        out.append(c16)
+        put_u16_be(out, n)
+    else:
+        out.append(c32)
+        put_u32_be(out, n)
+
+
+def _enc(out: list[int], v: Value, depth: int, max_depth: int) -> int:
+    k: int = v.kind
+    if k == K_NIL:
+        out.append(192)
+    elif k == K_BOOL:
+        if v.i == 1:
+            out.append(195)
+        else:
+            out.append(194)
+    elif k == K_INT:
+        _put_int(out, v.i)
+    elif k == K_UINT:
+        out.append(207)
+        put_u64_be(out, v.i)
+    elif k == K_F32:
+        out.append(202)
+        put_u32_be(out, v.i)
+    elif k == K_F64:
+        out.append(203)
+        put_u64_be(out, v.i)
+    elif k == K_STR:
+        n: int = len(v.b)
+        if n >= 4294967296:
+            return ERR_LIMIT
+        _put_len(out, n, 160, 31, 217, 218, 219)
+        out.extend(v.b)
+    elif k == K_BYTES:
+        n2: int = len(v.b)
+        if n2 >= 4294967296:
+            return ERR_LIMIT
+        _put_len(out, n2, 0, 0, 196, 197, 198)
+        out.extend(v.b)
+    elif k == K_ARRAY:
+        if depth >= max_depth:
+            return ERR_DEPTH
+        cnt: int = len(v.items)
+        if cnt >= 4294967296:
+            return ERR_LIMIT
+        if cnt < 16:
+            out.append(144 | cnt)
+        elif cnt < 65536:
+            out.append(220)
+            put_u16_be(out, cnt)
+        else:
+            out.append(221)
+            put_u32_be(out, cnt)
+        i: int = 0
+        while i < cnt:
+            e: int = _enc(out, v.items[i], depth + 1, max_depth)
+            if e != ERR_OK:
+                return e
+            i += 1
+    elif k == K_MAP:
+        if depth >= max_depth:
+            return ERR_DEPTH
+        mc: int = len(v.items)
+        if mc >= 4294967296:
+            return ERR_LIMIT
+        if mc < 16:
+            out.append(128 | mc)
+        elif mc < 65536:
+            out.append(222)
+            put_u16_be(out, mc)
+        else:
+            out.append(223)
+            put_u32_be(out, mc)
+        j: int = 0
+        while j < mc:
+            e1: int = _enc(out, v.keys[j], depth + 1, max_depth)
+            if e1 != ERR_OK:
+                return e1
+            e2: int = _enc(out, v.items[j], depth + 1, max_depth)
+            if e2 != ERR_OK:
+                return e2
+            j += 1
+    elif k == K_EXT:
+        if v.i < -128 or v.i > 127:
+            return ERR_RANGE
+        en: int = len(v.b)
+        if en >= 4294967296:
+            return ERR_LIMIT
+        if en == 1:
+            out.append(212)
+        elif en == 2:
+            out.append(213)
+        elif en == 4:
+            out.append(214)
+        elif en == 8:
+            out.append(215)
+        elif en == 16:
+            out.append(216)
+        elif en < 256:
+            out.append(199)
+            out.append(en)
+        elif en < 65536:
+            out.append(200)
+            put_u16_be(out, en)
+        else:
+            out.append(201)
+            put_u32_be(out, en)
+        out.append(v.i & 255)
+        out.extend(v.b)
+    elif k == K_NEGBIG:
+        return ERR_RANGE
+    else:
+        return ERR_UNSUPPORTED
+    return ERR_OK
+
+
+class MpEncoded:
+    """Result of `mp_encode`: `err` is 0 on success and `data` holds the bytes."""
+
+    err: int
+    data: list[int]
+
+    def __init__(self) -> None:
+        self.err = ERR_OK
+        self.data = []
+
+
+def mp_encode(v: Value, max_depth: int = 128) -> MpEncoded:
+    """Encode `v`. Fails (err != 0) for kinds MessagePack cannot express (CBOR tags, simple values,
+    integers below -2**63) and for containers nested deeper than `max_depth`."""
+    r: MpEncoded = MpEncoded()
+    out: list[int] = []
+    e: int = _enc(out, v, 0, max_depth)
+    if e == ERR_OK:
+        r.data = out
+    r.err = e
+    return r
+
+
+def mp_encode_into(out: list[int], v: Value, max_depth: int = 128) -> int:
+    """Append the encoding of `v` to `out` and return the error code. On error `out` may hold a partial value."""
+    return _enc(out, v, 0, max_depth)
+
+
+# ------------------------------------------------------------------ decode --
+
+
+class MpDecoder:
+    """Streaming-style decoder state. `value()` reads one value at `pos`; check `err` afterwards."""
+
+    data: list[int]
+    pos: int
+    end: int
+    err: int
+    max_depth: int
+    max_items: int
+    strict_utf8: bool
+
+    def __init__(self, data: list[int], start: int, end: int) -> None:
+        self.data = data
+        self.pos = start
+        self.end = end
+        self.err = ERR_OK
+        self.max_depth = DEFAULT_MAX_DEPTH
+        self.max_items = DEFAULT_MAX_ITEMS
+        self.strict_utf8 = True
+
+    def fail(self, code: int) -> Value:
+        if self.err == ERR_OK:
+            self.err = code
+        return v_nil()
+
+    def take(self, n: int) -> int:
+        """Reserve `n` bytes; returns their start offset or -1 (sets `err`)."""
+        if n < 0 or n > self.end - self.pos:
+            if self.err == ERR_OK:
+                self.err = ERR_TRUNCATED
+            return -1
+        s: int = self.pos
+        self.pos += n
+        return s
+
+    def copy(self, s: int, n: int) -> list[int]:
+        return self.data[s:s + n]
+
+    def length(self, width: int) -> int:
+        """Read an unsigned big-endian length of 1, 2 or 4 bytes; -1 on error."""
+        s: int = self.take(width)
+        if s < 0:
+            return -1
+        if width == 1:
+            return self.data[s]
+        if width == 2:
+            return get_u16_be(self.data, s)
+        return get_u32_be(self.data, s)
+
+    def text(self, n: int) -> Value:
+        s: int = self.take(n)
+        if s < 0:
+            return v_nil()
+        payload: list[int] = self.copy(s, n)
+        if self.strict_utf8 and not utf8_valid(payload):
+            return self.fail(ERR_UTF8)
+        return v_str_bytes(payload)
+
+    def binary(self, n: int) -> Value:
+        s: int = self.take(n)
+        if s < 0:
+            return v_nil()
+        return v_bytes(self.copy(s, n))
+
+    def ext(self, n: int) -> Value:
+        t: int = self.take(1)
+        if t < 0:
+            return v_nil()
+        ty: int = self.data[t]
+        if ty >= 128:
+            ty -= 256
+        s: int = self.take(n)
+        if s < 0:
+            return v_nil()
+        return v_ext(ty, self.copy(s, n))
+
+    def array(self, n: int, depth: int) -> Value:
+        if depth >= self.max_depth:
+            return self.fail(ERR_DEPTH)
+        if n > self.max_items or n > self.end - self.pos:
+            return self.fail(ERR_LIMIT)
+        arr: Value = v_array()
+        i: int = 0
+        while i < n:
+            item: Value = self.value(depth + 1)
+            if self.err != ERR_OK:
+                return v_nil()
+            arr.items.append(item)
+            i += 1
+        return arr
+
+    def map(self, n: int, depth: int) -> Value:
+        if depth >= self.max_depth:
+            return self.fail(ERR_DEPTH)
+        if n > self.max_items or n * 2 > self.end - self.pos:
+            return self.fail(ERR_LIMIT)
+        m: Value = v_map()
+        i: int = 0
+        while i < n:
+            key: Value = self.value(depth + 1)
+            if self.err != ERR_OK:
+                return v_nil()
+            val: Value = self.value(depth + 1)
+            if self.err != ERR_OK:
+                return v_nil()
+            m.keys.append(key)
+            m.items.append(val)
+            i += 1
+        return m
+
+    def value(self, depth: int) -> Value:
+        """Decode one value, `depth` levels below the root."""
+        if self.pos >= self.end:
+            return self.fail(ERR_TRUNCATED)
+        b: int = self.data[self.pos]
+        self.pos += 1
+        if b < 128:
+            return v_int(b)
+        if b >= 224:
+            return v_int(b - 256)
+        if b >= 160 and b < 192:
+            return self.text(b & 31)
+        if b >= 144 and b < 160:
+            return self.array(b & 15, depth)
+        if b >= 128 and b < 144:
+            return self.map(b & 15, depth)
+        if b == 192:
+            return v_nil()
+        if b == 194:
+            return v_bool(False)
+        if b == 195:
+            return v_bool(True)
+        if b == 193:
+            return self.fail(ERR_RESERVED)
+        if b == 196 or b == 197 or b == 198:
+            n: int = self.length(1 << (b - 196))
+            if n < 0:
+                return v_nil()
+            return self.binary(n)
+        if b == 199 or b == 200 or b == 201:
+            en: int = self.length(1 << (b - 199))
+            if en < 0:
+                return v_nil()
+            return self.ext(en)
+        if b == 202:
+            s32: int = self.take(4)
+            if s32 < 0:
+                return v_nil()
+            return v_f32_bits(get_u32_be(self.data, s32))
+        if b == 203:
+            s64: int = self.take(8)
+            if s64 < 0:
+                return v_nil()
+            return v_f64_bits(get_u64_be(self.data, s64))
+        if b >= 204 and b <= 207:
+            w: int = 1 << (b - 204)
+            su: int = self.take(w)
+            if su < 0:
+                return v_nil()
+            if w == 1:
+                return v_int(self.data[su])
+            if w == 2:
+                return v_int(get_u16_be(self.data, su))
+            if w == 4:
+                return v_int(get_u32_be(self.data, su))
+            return v_uint(get_u64_be(self.data, su))
+        if b >= 208 and b <= 211:
+            w2: int = 1 << (b - 208)
+            si: int = self.take(w2)
+            if si < 0:
+                return v_nil()
+            if w2 == 1:
+                x: int = self.data[si]
+                if x >= 128:
+                    x -= 256
+                return v_int(x)
+            if w2 == 2:
+                return v_int(get_i16_be(self.data, si))
+            if w2 == 4:
+                return v_int(get_i32_be(self.data, si))
+            return v_int(get_u64_be(self.data, si))
+        if b >= 212 and b <= 216:
+            return self.ext(1 << (b - 212))
+        if b == 217 or b == 218 or b == 219:
+            sn: int = self.length(1 << (b - 217))
+            if sn < 0:
+                return v_nil()
+            return self.text(sn)
+        if b == 220 or b == 221:
+            an: int = self.length(2 << (b - 220))
+            if an < 0:
+                return v_nil()
+            return self.array(an, depth)
+        # 222, 223
+        mn: int = self.length(2 << (b - 222))
+        if mn < 0:
+            return v_nil()
+        return self.map(mn, depth)
+
+
+class MpDecoded:
+    """Result of a decode: `err` is 0 on success; `value` is then the decoded value and `consumed` its byte length."""
+
+    err: int
+    value: Value
+    consumed: int
+
+    def __init__(self) -> None:
+        self.err = ERR_OK
+        self.value = v_nil()
+        self.consumed = 0
+
+
+def mp_decode_prefix(data: list[int], start: int = 0, max_depth: int = 128, max_items: int = 16777216, strict_utf8: bool = True) -> MpDecoded:
+    """Decode one value starting at `start`; bytes after it are left alone (see `consumed`)."""
+    r: MpDecoded = MpDecoded()
+    d: MpDecoder = MpDecoder(data, start, len(data))
+    d.max_depth = max_depth
+    d.max_items = max_items
+    d.strict_utf8 = strict_utf8
+    v: Value = d.value(0)
+    r.err = d.err
+    if d.err == ERR_OK:
+        r.value = v
+        r.consumed = d.pos - start
+    return r
+
+
+def mp_decode(data: list[int], max_depth: int = 128, max_items: int = 16777216, max_bytes: int = 268435456, strict_utf8: bool = True) -> MpDecoded:
+    """Decode `data` as exactly one value. Extra bytes are `ERR_TRAILING`; input over `max_bytes` is `ERR_LIMIT`.
+
+    With `strict_utf8` False, `str` payloads that are not UTF-8 decode anyway (check `text_is_valid`)."""
+    if len(data) > max_bytes:
+        e: MpDecoded = MpDecoded()
+        e.err = ERR_LIMIT
+        return e
+    r: MpDecoded = mp_decode_prefix(data, 0, max_depth, max_items, strict_utf8)
+    if r.err == ERR_OK and r.consumed != len(data):
+        r.err = ERR_TRAILING
+        r.value = v_nil()
+    return r
+
+
+# --------------------------------------------------------------- timestamp --
+
+
+def mp_timestamp(seconds: int, nanoseconds: int) -> Value:
+    """The standard timestamp extension (type -1): 32-bit form when `nanoseconds` is 0 and `seconds`
+    fits an unsigned 32-bit integer, 64-bit form when `seconds` fits 34 bits, else the 96-bit form."""
+    payload: list[int] = []
+    if seconds >= 0 and seconds < 17179869184:
+        if nanoseconds == 0 and seconds < 4294967296:
+            put_u32_be(payload, seconds)
+        else:
+            put_u64_be(payload, shl64(nanoseconds, 34) | seconds)
+    else:
+        put_u32_be(payload, nanoseconds)
+        put_u64_be(payload, seconds)
+    return v_ext(-1, payload)
+
+
+class MpTimestamp:
+    """A decoded timestamp: `ok` False when the value is not a well-formed timestamp extension."""
+
+    ok: bool
+    seconds: int
+    nanoseconds: int
+
+    def __init__(self) -> None:
+        self.ok = False
+        self.seconds = 0
+        self.nanoseconds = 0
+
+
+def mp_timestamp_parse(v: Value) -> MpTimestamp:
+    """Read a type -1 extension of 4, 8 or 12 bytes. Nanoseconds over 999999999 are rejected."""
+    t: MpTimestamp = MpTimestamp()
+    if v.kind != K_EXT or v.i != -1:
+        return t
+    n: int = len(v.b)
+    if n == 4:
+        t.seconds = get_u32_be(v.b, 0)
+        t.ok = True
+    elif n == 8:
+        w: int = get_u64_be(v.b, 0)
+        t.nanoseconds = (w >> 34) & 1073741823
+        t.seconds = w & 17179869183
+        t.ok = t.nanoseconds <= 999999999
+    elif n == 12:
+        t.nanoseconds = get_u32_be(v.b, 0)
+        t.seconds = get_u64_be(v.b, 4)
+        t.ok = t.nanoseconds <= 999999999
+    return t
