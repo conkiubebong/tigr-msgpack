@@ -1,0 +1,10 @@
+{
+  "name": "tigr-msgpack",
+  "description": "MessagePack encoder and decoder over byte lists with bounded depth and sizes.",
+  "latest": "",
+  "versions": {},
+  "imports": [
+    "tigr_msgpack"
+  ],
+  "verified_targets": []
+}
