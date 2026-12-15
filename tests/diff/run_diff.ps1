@@ -1,4 +1,4 @@
-﻿# Differential test of tigr_msgpack against rmpv (Rust) and vmihailenco/msgpack (Go).
+# Differential test of tigr_msgpack against rmpv (Rust) and vmihailenco/msgpack (Go).
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tests\diff\run_diff.ps1
 #
@@ -15,7 +15,7 @@ if (-not $Work) { $Work = Join-Path $here 'work' }
 New-Item -ItemType Directory -Force $Work | Out-Null
 
 function Get-Setting([string]$Name, [string]$Default) { $v = [Environment]::GetEnvironmentVariable($Name); if ($v) { return $v } else { return $Default } }
-$daomai = Get-Setting 'DAOMAI' 'e:\github\Tigr\work\release\v0.2.4\payload\daomai.exe'
+$daomai = Get-Setting 'DAOMAI' 'daomai'
 $binformat = Get-Setting 'TIGR_BINFORMAT' (Join-Path $module '..\tigr_binformat')
 $env:RUSTUP_HOME = Get-Setting 'RUSTUP_HOME' 'e:\github\Tigr\work\rust\rustup'
 $env:CARGO_HOME = Get-Setting 'CARGO_HOME' 'e:\github\Tigr\work\rust\cargo'

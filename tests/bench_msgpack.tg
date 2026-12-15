@@ -1,5 +1,5 @@
 ﻿# Throughput benchmark. Build and run:
-#   daomai build tests/bench_msgpack.tg --path . --path ../tigr-binformat --release -o bench
+#   daomai build tests/bench_msgpack.tg --path . --path ../tigr_binformat --release -o bench
 #   ./bench 200        (iterations; prints the encoded size, so MB/s = size * iterations / seconds)
 import sys
 import tigr_msgpack as mp

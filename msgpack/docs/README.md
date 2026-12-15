@@ -15,7 +15,7 @@ MessagePack over byte lists. A message is a `list[int]` with values 0 to 255; a 
 `daomai install` does not pull dependencies, so install both:
 
 ```sh
-daomai install tigr-binformat-0.2.1
+daomai install tigr_binformat-0.3.0
 daomai install tigr_msgpack
 ```
 

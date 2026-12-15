@@ -1,4 +1,4 @@
-﻿"""tigr-msgpack: MessagePack encoder and decoder over byte lists, built on the tigr-binformat value tree."""
+﻿"""tigr_msgpack: MessagePack encoder and decoder over byte lists, built on the tigr_binformat value tree."""
 
 from ._codec import ERR_OK, ERR_TRUNCATED, ERR_RESERVED, ERR_DEPTH, ERR_UTF8, ERR_LIMIT, ERR_TRAILING, ERR_UNSUPPORTED, ERR_RANGE, ERR_TIMESTAMP
 from ._codec import DEFAULT_MAX_DEPTH, DEFAULT_MAX_BYTES, DEFAULT_MAX_ITEMS, error_name

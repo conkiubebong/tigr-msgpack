@@ -1,6 +1,10 @@
 {
   "name": "tigr_msgpack",
   "description": "MessagePack encoder and decoder over byte lists with bounded depth and sizes.",
+  "summary": "MessagePack encoder and decoder over byte lists with bounded depth and sizes, using the tigr_binformat Value tree (int64, bin, ext, timestamps).",
+  "domain": "data-formats",
+  "use_when": "Use it to serialize or parse MessagePack data; needs tigr_binformat installed separately.",
+  "keywords": ["msgpack", "messagepack", "serialization", "binary", "encode", "decode", "ext", "timestamp"],
   "latest": "v0.2.0",
   "versions": {
     "v0.1.0": {

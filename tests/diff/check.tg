@@ -1,6 +1,6 @@
-﻿# Compares tigr-msgpack with the library outputs written by diff_rs and diff_go.
+﻿# Compares tigr_msgpack with the library outputs written by diff_rs and diff_go.
 #
-#   daomai run --path <tigr-msgpack> --path <tigr-binformat> check.tg <workdir>
+#   daomai run --path <tigr_msgpack> --path <tigr_binformat> check.tg <workdir>
 #
 # Categories (each prints SUMMARY <category> checks=N mismatches=M; every disagreement is listed, 20 per category):
 #   encbytes-rs / encbytes-go   library encoding == Tigr encoding, byte for byte

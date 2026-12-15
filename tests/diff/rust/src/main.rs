@@ -1,4 +1,4 @@
-﻿// Differential harness: tigr-msgpack against rmpv / rmp.
+﻿// Differential harness: tigr_msgpack against rmpv / rmp.
 // Usage: diff_rs <workdir>   (reads cases.txt, edge.txt, edge_utf8.txt; writes rs_cases.txt, rs_edge.txt, rs_edge_utf8.txt)
 use rmpv::{decode::read_value, encode::write_value, Integer, Value};
 use std::fmt::Write as _;

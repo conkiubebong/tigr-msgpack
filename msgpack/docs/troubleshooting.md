@@ -17,7 +17,7 @@ Errors are integer codes, never exceptions. `error_name(code)` describes them.
 
 ## Module not found: `tigr_binformat`
 
-`daomai install` does not pull dependencies. Run `daomai install tigr-binformat-0.2.1`.
+`daomai install` does not pull dependencies. Run `daomai install tigr_binformat-0.3.0`.
 
 ## Module not found: `msgpack`
 

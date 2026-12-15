@@ -1,5 +1,5 @@
-﻿# Known-answer tests for tigr-msgpack. Run from the repository root:
-#   daomai run --path . --path ../tigr-binformat tests/test_msgpack.tg
+﻿# Known-answer tests for tigr_msgpack. Run from the repository root:
+#   daomai run --path . --path ../tigr_binformat tests/test_msgpack.tg
 import sys
 import tigr_msgpack as mp
 import tigr_binformat as bf
@@ -173,6 +173,6 @@ t.check("notation parsed", rt.ok)
 re: mp.MpDecoded = mp.mp_decode(mp.mp_encode(rt.value).data)
 t.check("round trip", re.err == 0 and bf.value_eq(rt.value, re.value))
 
-print("tigr-msgpack: passed=" + str(t.passed) + " failed=" + str(t.failed))
+print("tigr_msgpack: passed=" + str(t.passed) + " failed=" + str(t.failed))
 if t.failed != 0:
     sys.exit(1)

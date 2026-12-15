@@ -9,7 +9,7 @@ key type, extension values and timestamps round trip. Verified on Windows x64 an
 `daomai install` does not pull dependencies, so install both:
 
 ```sh
-daomai install tigr-binformat-0.2.1
+daomai install tigr_binformat-0.3.0
 daomai install tigr_msgpack
 ```
 

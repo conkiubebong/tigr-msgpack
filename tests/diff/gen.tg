@@ -1,6 +1,6 @@
-﻿# Differential test generator for tigr-msgpack.
+﻿# Differential test generator for tigr_msgpack.
 #
-#   daomai run --path <tigr-msgpack> --path <tigr-binformat> gen.tg <workdir>
+#   daomai run --path <tigr_msgpack> --path <tigr_binformat> gen.tg <workdir>
 #
 # Writes <workdir>/cases.txt   NOTATION <TAB> MP_HEX <TAB> FLAGS   (FLAGS: "-" or "dupkeys")
 #        <workdir>/edge.txt    one hex input per line (decode accept/reject decisions)

@@ -1,4 +1,4 @@
-// Differential harness: tigr-msgpack against github.com/vmihailenco/msgpack/v5.
+// Differential harness: tigr_msgpack against github.com/vmihailenco/msgpack/v5.
 // Usage: diff_go <workdir>
 // Reads cases.txt, edge.txt, edge_utf8.txt; writes go_cases.txt, go_edge.txt, go_edge_utf8.txt.
 package main
