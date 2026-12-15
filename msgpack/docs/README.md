@@ -1,4 +1,4 @@
-# tigr-msgpack documentation
+# tigr_msgpack documentation
 
 MessagePack over byte lists. A message is a `list[int]` with values 0 to 255; a decoded document is a
 `tigr_binformat.Value`.
@@ -16,7 +16,7 @@ MessagePack over byte lists. A message is a `list[int]` with values 0 to 255; a 
 
 ```sh
 daomai install tigr-binformat-0.2.1
-daomai install tigr-msgpack
+daomai install tigr_msgpack
 ```
 
 `msgpack` is the main import from the release after v0.1.0. `tigr_msgpack` gives the same names and is the only

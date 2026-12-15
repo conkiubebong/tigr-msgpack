@@ -16,7 +16,7 @@ The implementation is one file, `tigr_msgpack/_codec.tg`. `tigr_msgpack/__init__
 
 ## Dependency
 
-`tigr-binformat` v0.2.1: the `Value` tree, big-endian integer helpers and UTF-8 validation.
+`tigr_binformat` v0.2.1: the `Value` tree, big-endian integer helpers and UTF-8 validation.
 
 ## Origin
 

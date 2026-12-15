@@ -2,7 +2,7 @@
 
 ## Capabilities
 
-Install `tigr-msgpack` with `daomai install tigr-msgpack` and import `tigr_msgpack` (or `msgpack`, from the release after v0.1.0). Depends on `tigr-binformat` v0.2.1. Verified on Windows x64 and Linux x64. See the [documentation](docs/README.md).
+Install `tigr_msgpack` with `daomai install tigr_msgpack` and import `tigr_msgpack` (or `msgpack`, from the release after v0.1.0). Depends on `tigr_binformat` v0.2.1. Verified on Windows x64 and Linux x64. See the [documentation](docs/README.md).
 
 | Task | Public API | Source |
 | --- | --- | --- |
@@ -21,4 +21,4 @@ Install `tigr-msgpack` with `daomai install tigr-msgpack` and import `tigr_msgpa
 
 ## Dependencies
 
-- `tigr-binformat` v0.2.1: `tigr_msgpack/_codec.tg` imports `tigr_binformat` (`Value` tree, big-endian integer helpers, UTF-8 validation).
+- `tigr_binformat` v0.2.1: `tigr_msgpack/_codec.tg` imports `tigr_binformat` (`Value` tree, big-endian integer helpers, UTF-8 validation).

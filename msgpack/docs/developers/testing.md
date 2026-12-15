@@ -1,12 +1,12 @@
 # Testing and performance
 
-Run from the repository root, with a `tigr-binformat` checkout next to it. The tests are in the repository, not
+Run from the repository root, with a `tigr_binformat` checkout next to it. The tests are in the repository, not
 in the installed package.
 
 ## Known-answer tests
 
 ```sh
-daomai run --path . --path ../tigr-binformat tests/test_msgpack.tg    # 89 checks
+daomai run --path . --path ../tigr_binformat tests/test_msgpack.tg    # 89 checks
 ```
 
 On Linux x64 the same file has been cross-built from Windows and run in WSL Debian.
@@ -37,7 +37,7 @@ Measured on Windows x64 with a DaoMai 0.2.4 native release build, one core, on a
 each (92 727 bytes): encode about 54 MB/s, decode about 14 MB/s (each decoded node allocates one `Value`).
 
 ```sh
-daomai build tests/bench_msgpack.tg --path . --path ../tigr-binformat --release -o bench
+daomai build tests/bench_msgpack.tg --path . --path ../tigr_binformat --release -o bench
 ./bench 200 encode
 ./bench 200 decode
 ```

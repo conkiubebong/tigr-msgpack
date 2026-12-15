@@ -1,7 +1,7 @@
-# tigr-msgpack
+# tigr_msgpack
 
 MessagePack encoder and decoder for Tigr over byte lists (`list[int]`), with bounded decoding. Values are the
-`Value` tree of `tigr-binformat`, so 64-bit integers, float bit patterns, byte strings, ordered maps with any
+`Value` tree of `tigr_binformat`, so 64-bit integers, float bit patterns, byte strings, ordered maps with any
 key type, extension values and timestamps round trip. Verified on Windows x64 and Linux x64.
 
 ## Install
@@ -10,7 +10,7 @@ key type, extension values and timestamps round trip. Verified on Windows x64 an
 
 ```sh
 daomai install tigr-binformat-0.2.1
-daomai install tigr-msgpack
+daomai install tigr_msgpack
 ```
 
 ## Quick start
