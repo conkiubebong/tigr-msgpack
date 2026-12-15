@@ -1,7 +1,7 @@
 {
   "name": "tigr_msgpack",
   "description": "MessagePack encoder and decoder over byte lists with bounded depth and sizes.",
-  "latest": "v0.1.0",
+  "latest": "v0.2.0",
   "versions": {
     "v0.1.0": {
       "url": "https://github.com/conkiubebong/tigr-msgpack/releases/download/v0.1.0/tigr-msgpack-v0.1.0.zip",
@@ -10,6 +10,14 @@
       "dependencies": {
         "tigr-binformat": "v0.2.1"
       }
+    },
+    "v0.2.0": {
+      "url": "https://github.com/conkiubebong/tigr_msgpack/releases/download/v0.2.0/tigr_msgpack-v0.2.0.zip",
+      "sha256": "967b5abc3a292e95903e8982f9dc9f7459a00e25ffe08fdcadd4b73a97b9a4a0",
+      "date": "2026-12-15",
+      "dependencies": {
+        "tigr_binformat": "v0.3.0"
+      }
     }
   },
   "imports": [
@@ -17,7 +25,6 @@
     "tigr_msgpack"
   ],
   "verified_targets": [
-    "windows-x64",
-    "linux-x64"
+    "windows-x64"
   ]
 }
